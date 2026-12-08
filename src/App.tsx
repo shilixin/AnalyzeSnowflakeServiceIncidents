@@ -4,6 +4,15 @@ import snapshot from './snowflake-snapshot.json'
 
 const source = 'https://status.snowflake.com'
 const day = 86400000
+const centralTime = 'America/Chicago'
+const centralCalendar = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: centralTime })
+const centralClock = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short', timeZone: centralTime })
+// Compare local calendar days, not 24-hour spans, so DST never shifts a date boundary.
+function centralDay(t: number) {
+  const parts = Object.fromEntries(centralCalendar.formatToParts(t).map(({ type, value }) => [type, Number(value)]))
+  return Date.UTC(parts.year, parts.month - 1, parts.day) / day
+}
+const dayLabel = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 const levels = ['critical', 'major', 'minor', 'other'] as const
 type Level = (typeof levels)[number]
 type Incident = (typeof snapshot.incidents)[number] & { resolved_at: string | null }
@@ -58,8 +67,8 @@ const start = (i: Incident) => Date.parse(i.started_at || i.created_at)
 const level = (i: Incident): Level => i.impact === 'critical' || i.impact === 'major' || i.impact === 'minor' ? i.impact : 'other'
 const open = (i: Incident) => !['resolved', 'postmortem', 'completed'].includes(i.status)
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
-const date = (t: number, year = false) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' }).format(t)
-const hm = (t: number) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }).format(t)
+const date = (t: number, year = false) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}), timeZone: centralTime }).format(t)
+const hm = (t: number) => centralClock.format(t)
 const duration = (minutes: number) => {
   const n = Math.round(minutes)
   return n >= 1440 ? `${Math.floor(n / 1440)}d ${Math.floor(n % 1440 / 60)}h` : n >= 60 ? `${Math.floor(n / 60)}h ${n % 60}m` : `${n}m`
@@ -86,9 +95,10 @@ function Card({ icon, label, value, note, tone }: { icon: IconName; label: strin
   </article>
 }
 function Trend({ incidents, from, to }: { incidents: Incident[]; from: number; to: number }) {
-  const weeks = Math.max(1, Math.ceil((to - from) / (7 * day)))
+  const weeks = Math.max(1, Math.ceil((to - from) / 7))
   const values = Array.from({ length: weeks }, () => 0)
-  incidents.forEach(i => values[Math.min(weeks - 1, Math.floor((start(i) - from) / (7 * day)))]++)
+  incidents.forEach(i => values[Math.floor((centralDay(start(i)) - from) / 7)]++)
+  const weekLabel = (i: number) => dayLabel.format((from + i * 7) * day)
   const max = Math.max(4, Math.ceil(Math.max(...values) / 4) * 4)
   const pts = values.map((v, i) => [weeks === 1 ? 0 : 600 * i / (weeks - 1), 132 - v / max * 132])
   if (weeks === 1) pts.push([600, pts[0][1]])
@@ -99,7 +109,7 @@ function Trend({ incidents, from, to }: { incidents: Incident[]; from: number; t
       <div><h2 id="trend-heading" className="font-semibold tracking-tight">Incident volume</h2><p className={`mt-1 text-sm ${muted}`}>Reported incidents over time</p></div>
       <span className="inline-flex items-center gap-2 rounded-md border border-[#293c55] px-2.5 py-1 text-xs font-medium text-[#bfcee5]"><span className="size-2 rounded-full bg-[#47c7f4]" /> Weekly</span>
     </div>
-    <div role="img" aria-label={values.map((v, i) => `${date(from + i * 7 * day)}: ${v} incidents`).join('; ')} className="mt-5 grid grid-cols-[24px_minmax(0,1fr)] gap-x-2">
+    <div role="img" aria-label={values.map((v, i) => `${weekLabel(i)}: ${v} incidents`).join('; ')} className="mt-5 grid grid-cols-[24px_minmax(0,1fr)] gap-x-2">
       <div aria-hidden="true" className="flex h-[145px] flex-col justify-between text-xs tabular-nums text-[#a5b5ce]">{[max, max * .75, max * .5, max * .25, 0].map(n => <span key={n}>{n}</span>)}</div>
       <div aria-hidden="true" className="relative mt-1.5 h-[133px]">
         <div className="absolute inset-0 flex flex-col justify-between">{[0, 1, 2, 3, 4].map(n => <div key={n} className="border-t border-dashed border-[#2b3b53]" />)}</div>
@@ -108,9 +118,9 @@ function Trend({ incidents, from, to }: { incidents: Incident[]; from: number; t
           <path d={`${line} L600,132 L0,132 Z`} fill="url(#trend-fill)" />
           <path d={line} fill="none" stroke="#46c8fb" strokeWidth="2.25" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
         </svg>
-        {pts.map(([x, y], i) => <span key={i} title={`Week of ${date(from + Math.min(i, weeks - 1) * 7 * day)}: ${values[Math.min(i, weeks - 1)]}`} className="absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#8fe4ff] bg-[#39bff0]" style={{ left: `${x / 6}%`, top: `${y / 1.32}%` }} />)}
+        {pts.map(([x, y], i) => <span key={i} title={`Week of ${weekLabel(Math.min(i, weeks - 1))}: ${values[Math.min(i, weeks - 1)]}`} className="absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#8fe4ff] bg-[#39bff0]" style={{ left: `${x / 6}%`, top: `${y / 1.32}%` }} />)}
       </div>
-      <div aria-hidden="true" className="col-start-2 mt-1 flex justify-between gap-1 text-xs text-[#a5b5ce]">{ticks.map(t => <span key={t}>{date(from + t * 7 * day)}</span>)}</div>
+      <div aria-hidden="true" className="col-start-2 mt-1 flex justify-between gap-1 text-xs text-[#a5b5ce]">{ticks.map(t => <span key={t}>{weekLabel(t)}</span>)}</div>
     </div>
   </section>
 }
@@ -231,11 +241,12 @@ export default function App() {
   const scopedComponents = (i: Incident) => i.components.filter(c => !hasCloudScope || inCloudScope(regionMap[c.group_id ?? ''] ?? ''))
   const categoryOf = (name: string) => name.trim().toLowerCase()
   const stamp = Date.parse(feed.page.updated_at)
-  const to = Math.floor(stamp / day) * day + day
-  const from = range === 'all' ? (incidents.length ? Math.floor(start(incidents[incidents.length - 1]) / day) * day : to - 90 * day) : to - Number(range) * day
+  const to = centralDay(stamp) + 1
+  const from = range === 'all' ? (incidents.length ? centralDay(start(incidents[incidents.length - 1])) : to - 90) : to - Number(range)
   const filtered = incidents.filter(i => {
     const location = regionsFor(i)
-    return start(i) >= from && start(i) < to && (impact === 'all' || level(i) === impact)
+    const incidentDay = centralDay(start(i))
+    return incidentDay >= from && incidentDay < to && (impact === 'all' || level(i) === impact)
       && (!hasCloudScope || location.some(inCloudScope))
       && (category === 'all' || scopedComponents(i).some(c => categoryOf(c.name) === category))
       && (!query.trim() || [i.name, ...location, ...componentNames(i), i.status].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
@@ -296,7 +307,7 @@ export default function App() {
             <h1 className="text-3xl leading-tight font-semibold tracking-[-.035em] sm:text-[38px]">{view === 'overview' ? 'Incident overview' : 'Incident explorer'}</h1>
             <p className={`mt-2 text-sm leading-6 sm:text-base ${muted}`}>{view === 'overview' ? 'Track Snowflake service disruptions and assess their potential impact.' : 'Search public reports by incident ID, component, or cloud region.'}</p>
           </div>
-          <p role="status" className={`text-sm tabular-nums ${muted}`}>{connection === 'snapshot' ? 'Saved data · ' : connection === 'connecting' ? 'Connecting · ' : 'Feed updated · '}{date(stamp)}, {hm(stamp)} UTC</p>
+          <p role="status" className={`text-sm tabular-nums ${muted}`}>{connection === 'snapshot' ? 'Saved data · ' : connection === 'connecting' ? 'Connecting · ' : 'Feed updated · '}{date(stamp)}, {hm(stamp)}</p>
         </div>
         {connection === 'snapshot' && <p className="mt-4 rounded-lg border border-[#5e4a32] bg-[#2a231f] px-3 py-2 text-sm text-[#ffd49b]">The live feed is unavailable. Showing the most recent data available to this page.</p>}
         <div className="mt-5 flex flex-wrap items-center gap-2.5">
@@ -332,7 +343,7 @@ export default function App() {
           </div>
           <div role="table" aria-label="Snowflake incident reports" className="w-full">
             <div role="row" className={`sr-only lg:not-sr-only lg:grid ${columns} items-center gap-2 border-y border-[#27374f] bg-[#142137] px-5 py-3 text-sm font-medium text-[#b4c5dd]`}>
-              {['Incident', 'Cloud / Region', 'Severity', 'Started (UTC)', 'Duration', 'Details'].map(label => <div role="columnheader" key={label} className={label === 'Details' ? 'sr-only' : ''}>{label}</div>)}
+              {['Incident', 'Cloud / Region', 'Severity', 'Started (CT)', 'Duration', 'Details'].map(label => <div role="columnheader" key={label} className={label === 'Details' ? 'sr-only' : ''}>{label}</div>)}
             </div>
             {visible.map(i => {
               const time = start(i), minutes = elapsed(i)
@@ -364,15 +375,16 @@ export default function App() {
           <div><p className="mb-2 text-xs font-semibold tracking-[.15em] text-[#78dbff]">PUBLIC INCIDENT REPORT</p><h2 id="detail-title" className="break-words text-2xl font-semibold">{selected.name}</h2></div>
           <button autoFocus onClick={() => dialog.current?.close()} aria-label="Close incident details" className={`${control} size-11 shrink-0 px-0`}><Icon name="close" /></button>
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3"><Badge impact={level(selected)} /><span className={`text-sm ${muted}`}>{titleCase(selected.status)} · {date(start(selected), true)}, {hm(start(selected))} UTC</span></div>
+        <div className="mt-4 flex flex-wrap items-center gap-3"><Badge impact={level(selected)} /><span className={`text-sm ${muted}`}>{titleCase(selected.status)} · {date(start(selected), true)}, {hm(start(selected))}</span></div>
         <dl className="mt-4 grid gap-3 rounded-lg border border-[#2a3a54] bg-[#0e192b] p-4 text-sm sm:grid-cols-2">
           <div><dt className={muted}>Cloud / Region</dt><dd className="mt-1">{regionsFor(selected).join(' · ') || 'Region not listed'}</dd></div>
           <div><dt className={muted}>Affected components</dt><dd className="mt-1">{componentNames(selected).join(', ') || 'Not listed'}</dd></div>
         </dl>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-x-3"><h3 className="font-semibold">Incident updates</h3><a className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[#8edcff] hover:underline" href={`${source}/incidents/${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">View official report <Icon name="external" /></a></div>
+        <p className={`mb-3 text-sm ${muted}`}>Update timestamps use Central Time. Times quoted in Snowflake’s report text remain as published.</p>
         <ol className="mt-2 space-y-3">{[...selected.incident_updates].sort((a, b) => Date.parse(b.display_at || b.created_at) - Date.parse(a.display_at || a.created_at)).map(u => {
           const time = Date.parse(u.display_at || u.created_at)
-          return <li key={u.id} className="rounded-lg border border-[#273851] px-4 py-3 text-sm"><div className="flex flex-wrap justify-between gap-1"><strong className="text-[#8edcff]">{titleCase(u.status)}</strong><span className={muted}>{date(time)}, {hm(time)} UTC</span></div><p className="mt-2 leading-relaxed break-words whitespace-pre-wrap text-[#ccd8eb]">{u.body.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1').replace(/\\([()])/g, '$1')}</p></li>
+          return <li key={u.id} className="rounded-lg border border-[#273851] px-4 py-3 text-sm"><div className="flex flex-wrap justify-between gap-1"><strong className="text-[#8edcff]">{titleCase(u.status)}</strong><span className={muted}>{date(time)}, {hm(time)}</span></div><p className="mt-2 leading-relaxed break-words whitespace-pre-wrap text-[#ccd8eb]">{u.body.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1').replace(/\\([()])/g, '$1')}</p></li>
         })}</ol>
         {!selected.incident_updates.length && <p className={`mt-3 text-sm ${muted}`}>No public updates were included in the feed.</p>}
       </div>}
