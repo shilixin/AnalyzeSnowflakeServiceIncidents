@@ -1,0 +1,10 @@
+{
+  "description": "Monitor publicly reported Snowflake incidents, track service disruptions, and assess their potential impact with timely, accessible incident information.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
